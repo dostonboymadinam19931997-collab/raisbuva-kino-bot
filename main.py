@@ -1,18 +1,24 @@
 
 import os
 import logging
+from flask import Flask
+from threading import Thread
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder,
+    Application,
     CommandHandler,
     MessageHandler,
     ContextTypes,
-    filters
+    filters,
 )
 
 logging.basicConfig(level=logging.INFO)
 
-movies = {}
+app_web = Flask(__name__)
+
+@app_web.route("/")
+def home():
+    return "RAISBUVA KINO BOT ISHLAYAPTI!"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -21,44 +27,49 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def save_movie(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = update.channel_post
-    if not message or not message.caption:
+    msg = update.channel_post
+    if not msg or not msg.caption:
         return
 
-    code = message.caption.strip()
-    if code.isdigit() and message.video:
-        movies[code] = message.video.file_id
+    code = msg.caption.strip()
+    if code.isdigit() and (msg.video or msg.document):
+        context.application.bot_data.setdefault("movies", {})[code] = msg.message_id
 
 async def find_movie(update: Update, context: ContextTypes.DEFAULT_TYPE):
     code = update.message.text.strip()
+    movies = context.application.bot_data.get("movies", {})
 
     if code in movies:
-        await context.bot.send_video(
+        await context.bot.copy_message(
             chat_id=update.effective_chat.id,
-            video=movies[code],
-            caption="RAISBUVA KINO"
+            from_chat_id=os.getenv("CHANNEL_ID"),
+            message_id=movies[code]
         )
     else:
-        await update.message.reply_text(
-            "Bu koddagi kino topilmadi. Boshqa kodni tekshiring."
-        )
+        await update.message.reply_text("Bu kod bo‘yicha kino topilmadi.")
 
-def main():
+async def run_bot():
     token = os.getenv("BOT_TOKEN")
-    if not token:
-        raise RuntimeError("BOT_TOKEN sozlanmagan")
+    application = Application.builder().token(token).build()
 
-    app = ApplicationBuilder().token(token).build()
-
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(
         MessageHandler(filters.ChatType.CHANNEL, save_movie)
     )
-    app.add_handler(
+    application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, find_movie)
     )
 
-    app.run_polling()
+    await application.initialize()
+    await application.start()
+    await application.updater.start_polling()
+    import asyncio
+    await asyncio.Event().wait()
+
+def start_services():
+    import asyncio
+    asyncio.run(run_bot())
 
 if __name__ == "__main__":
-    main()
+    Thread(target=start_services, daemon=True).start()
+    app_web.run(host="0.0.0.0", port=int(os.getenv("PORT", 10000)))
